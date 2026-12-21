@@ -324,10 +324,11 @@ function swingPlayer(p){
 function swingKey(p){
   if(paused||boss||mode==='online'&&!networkReady)return;
   if(mode==='online'&&onlineRole==='guest'){guestSwing++;sendInput();return;}
-  swingPlayer(p||P);
+  advanceSimulation(performance.now());swingPlayer(p||P);
 }
+function requestJump(p){if(p.y===0&&p.vy===0&&!(state==='serve'&&server===p))p.vy=JV;}
 function humanStep(p,h){
-  var k=playerKeys(p);if(k.J&&p.y===0&&p.vy===0&&!(state==='serve'&&server===p))p.vy=JV;
+  var k=playerKeys(p);if(k.J)requestJump(p);
   updatePlayer(p,h,(k.R?1:0)-(k.L?1:0));
 }
 function checkSwing(p){
@@ -736,15 +737,15 @@ window.addEventListener('keydown',function(e){
   if(mode==='local'&&e.code==='KeyF'){if(!e.repeat)swingKey(P);return;}
   if(mode==='local'&&e.code==='Numpad0'){if(!e.repeat)swingKey(C);return;}
   if(e.code==='Space'){if(!e.repeat)swingKey(mode==='local'?C:P);return;}
-  if(k){inputTarget(e.code)[k]=1;sendInput();}
+  if(k){var target=inputTarget(e.code);if(mode!=='online'||onlineRole==='host'){advanceSimulation(performance.now());if(k==='J'&&!target.J&&!paused)requestJump(target===keys2?C:P);}target[k]=1;sendInput();}
 });
-window.addEventListener('keyup',function(e){var k=CODE[e.code];if(k){inputTarget(e.code)[k]=0;sendInput();}});
+window.addEventListener('keyup',function(e){var k=CODE[e.code];if(k){if(mode!=='online'||onlineRole==='host')advanceSimulation(performance.now());inputTarget(e.code)[k]=0;sendInput();}});
 window.addEventListener('blur',function(){clearKeys();sendInput();if(mode!=='online'&&state!=='over'&&state!=='ready'){paused=true;status('일시정지');}});
 function touchControls(selector,second){
   Array.prototype.forEach.call(document.querySelectorAll(selector),function(b){var k=b.getAttribute('data-k');
     function target(){return second||mode==='online'&&onlineRole==='guest'?keys2:keys;}
-    b.addEventListener('pointerdown',function(e){e.preventDefault();if(b.setPointerCapture)b.setPointerCapture(e.pointerId);b.classList.add('on');if(k==='S'){if(paused&&!boss&&mode!=='online')paused=false;swingKey(second?C:P);}else{target()[k]=1;sendInput();}});
-    function up(){b.classList.remove('on');if(k!=='S'){target()[k]=0;sendInput();}}
+    b.addEventListener('pointerdown',function(e){e.preventDefault();if(b.setPointerCapture)b.setPointerCapture(e.pointerId);b.classList.add('on');if(k==='S'){if(paused&&!boss&&mode!=='online')paused=false;swingKey(second?C:P);}else{var current=target();if(mode!=='online'||onlineRole==='host'){advanceSimulation(performance.now());if(k==='J'&&!current.J&&!paused)requestJump(current===keys2?C:P);}current[k]=1;sendInput();}});
+    function up(){b.classList.remove('on');if(k!=='S'){if(mode!=='online'||onlineRole==='host')advanceSimulation(performance.now());target()[k]=0;sendInput();}}
     b.addEventListener('pointerup',up);b.addEventListener('lostpointercapture',up);b.addEventListener('pointercancel',up);
   });
 }
@@ -792,7 +793,7 @@ function acceptData(c,role,token,onRetry){
     if(!connected){if(data.type==='busy'&&onRetry)onRetry();return;}
     if(data.type==='ping'&&Number.isFinite(data.time)){send({type:'pong',version:2,time:data.time});return;}
     if(data.type==='pong'&&Number.isFinite(data.time)){var measured=performance.now()-data.time;if(measured>=0&&measured<15000)pingMs=pingMs===null?measured:pingMs*.7+measured*.3;return;}
-    if(role==='host'&&data.type==='input'){lastRemoteInput=performance.now();var mask=Number.isInteger(data.mask)?data.mask&15:0;keys2.L=mask&1?1:0;keys2.R=mask&2?1:0;keys2.J=mask&4?1:0;keys2.D=mask&8?1:0;if(Number.isInteger(data.swing)&&data.swing>remoteSwing){remoteSwing=data.swing;if(!boss||mode==='online')swingPlayer(C);}return;}
+    if(role==='host'&&data.type==='input'){lastRemoteInput=performance.now();advanceSimulation(lastRemoteInput);var mask=Number.isInteger(data.mask)?data.mask&15:0;if((mask&4)&&!keys2.J)requestJump(C);keys2.L=mask&1?1:0;keys2.R=mask&2?1:0;keys2.J=mask&4?1:0;keys2.D=mask&8?1:0;if(Number.isInteger(data.swing)&&data.swing>remoteSwing){remoteSwing=data.swing;if(!boss||mode==='online')swingPlayer(C);}return;}
     if(role==='guest'&&data.type==='snapshot')applySnapshot(data);
   });
   function lost(){if(token!==netToken||c!==netConn)return;if(netTimer)clearTimeout(netTimer);netTimer=null;netConn=null;if(connected){disconnectMatch('상대와 연결이 종료됐어요');}else if(onRetry)onRetry();else if(role==='host'){netStatus('다른 참가자를 기다리는 중');}}
@@ -828,7 +829,7 @@ window.addEventListener('beforeunload',closeNetwork);
 var last=performance.now(),trailT=0,previousFrame=last,perfStart=last,frameCount=0,renderCost=0,slowFrames=0,lastVisual='';
 function advanceSimulation(now){
   now=Math.max(now,last);
-  var dt=Math.min(document.hidden&&mode==='online'?1.1:.25,Math.max(0,(now-last)/1000));last=now;
+  var dt=Math.min(mode==='online'?1.1:.25,Math.max(0,(now-last)/1000));last=now;
   if(dt>0&&(mode==='online'?networkReady&&onlineRole==='host':!paused&&!boss)&&state!=='ready'){
     var n=Math.ceil(dt/(1/240)),h=dt/n;for(var i=0;i<n;i++)step(h);
     trailT+=dt;if(trailT>.025){trailT=0;if(state==='rally'&&S.live){S.trail.push({x:S.x,y:S.y,s:S.smash});if(S.trail.length>28)S.trail.shift();}}
@@ -844,11 +845,11 @@ function frame(now){
   var visual=[W,H,mode,state,msg,msgSub,boss,paused,games,score[0],score[1],onlineRole].join('/');
   if(active||visual!==lastVisual){render();hud();lastVisual=visual;}
   renderCost+=performance.now()-start;frameCount++;if(realDt>.025)slowFrames++;
-  if(now-perfStart>=1200){var fps=Math.round(frameCount*1000/(now-perfStart)),cost=(renderCost/Math.max(1,frameCount)).toFixed(1);var stats='FPS '+fps+' · 렌더 '+cost+'ms';if(mode==='online')stats+=' · 핑 '+(pingMs===null?'측정 중':Math.round(pingMs)+'ms');$('perfStats').textContent=stats;$('perfStats').title='최근 '+frameCount+' 프레임 중 25ms 초과 '+slowFrames+'회';perfStart=now;frameCount=renderCost=slowFrames=0;}
+  if(now-perfStart>=1200){var fps=Math.round(frameCount*1000/(now-perfStart)),cost=(renderCost/Math.max(1,frameCount)).toFixed(1);var stats=(document.hidden?'백그라운드 · ':'')+'FPS '+fps+' · 렌더 '+cost+'ms';if(mode==='online')stats+=' · 핑 '+(pingMs===null?'측정 중':Math.round(pingMs)+'ms');$('perfStats').textContent=stats;$('perfStats').title='최근 '+frameCount+' 프레임 중 25ms 초과 '+slowFrames+'회';perfStart=now;frameCount=renderCost=slowFrames=0;}
   requestAnimationFrame(frame);
 }
 // Online heartbeats and host simulation keep running when the browser backgrounds the canvas.
-if(typeof setInterval==='function')setInterval(function(){if(mode==='online'&&networkReady&&document.hidden)advanceSimulation(performance.now());},50);
+if(typeof setInterval==='function')setInterval(function(){if(mode==='online'&&networkReady)advanceSimulation(performance.now());},33);
 layout();
 setupServe();state="ready";msg="";msgSub="";
 requestAnimationFrame(frame);
